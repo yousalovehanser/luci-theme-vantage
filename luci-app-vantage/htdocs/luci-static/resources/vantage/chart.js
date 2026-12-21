@@ -18,6 +18,7 @@ var dirKey = kit.dirKey;
 var dirArrow = kit.dirArrow;
 var pos = kit.pos;
 var txt = kit.txt;
+var patch = kit.patch;
 var lineKey = kit.lineKey;
 var gapMs = kit.gapMs;
 var rateUnit = kit.rateUnit;
@@ -95,9 +96,8 @@ var METHODS = {
 		var ticks = [];
 		for (var k = 1; k * 60000 < dm.span - 20000; k++) ticks.push(k);
 		var rows = [], samples = 0;
-		this.chartMeta = { t0: dm.t0, t1: dm.t1, rows: rows };
 
-		dom.content(el.chartRows, list.map(function(s) {
+		var nodes = list.map(function(s) {
 			var d = (net[s.key] || []).filter(function(p) { return p[0] >= dm.t0 - POLL_S * 1000; });
 			var sd = series.stats(d, s.dn, dm.t0), su = series.stats(d, s.up, dm.t0);
 			var last = d.length ? d[d.length - 1] : null, fresh = !!(last && now - last[0] < POLL_S * 3000);
@@ -165,7 +165,22 @@ var METHODS = {
 					dotD, dotU
 				]))
 			]);
-		}));
+		});
+		/* patch in place: every sample moves a handful of paths and labels,
+		   not the whole SVG subtree of every line (hundreds of nodes a poll).
+		   The patched rows keep their old dot elements, so take those back
+		   for the crosshair */
+		patch(el.chartRows, nodes);
+		rows.forEach(function(r, i) {
+			var row = el.chartRows.children && el.chartRows.children[i];
+			if (!row || typeof row.querySelectorAll !== 'function') return;
+			var dots = row.querySelectorAll('.vt-mult-dot');
+			if (dots.length) {
+				r.dotD = dots[0];
+				if (dots[1]) r.dotU = dots[1];
+			}
+		});
+		this.chartMeta = { t0: dm.t0, t1: dm.t1, rows: rows };
 
 		this.paintAxis(dm.span);
 

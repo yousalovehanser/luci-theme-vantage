@@ -83,15 +83,13 @@ var TAB_STOPS = 'a[href], button, input, select, textarea, summary, [tabindex]';
    (steps() timing): smooth, a compositor animation makes the browser draw a
    frame on every display refresh, sixty a second, however slow the motion,
    and stepping it from a script costs the page's thread a style
-   recalculation at every step. The clock here moves the backdrop's canvas
-   at its own rate (up to 30 frames a second), MOTION_MS apart otherwise,
-   and the flow dots when STEP_DOTS is on. Under the Vantage theme its
-   ticks go out as vantage:tick, so the theme's refresh dot moves on the
-   same frames (menu-vantage.js) */
+   recalculation at every step. The clock here moves only the backdrop's
+   canvas, at its own rate (up to 30 frames a second), MOTION_MS apart
+   otherwise, and the flow dots when STEP_DOTS is on; the theme's pulses
+   are native CSS animations and need no clock of their own */
 var MOTION_MS = 50;
 /* the flow dots on the clock too, paused and stepped by script (false: native, quantised) */
 var STEP_DOTS = false;
-var MOTION_EVENT = 'vantage:tick';
 var WINDOW_MS = 5 * 60 * 1000;        /* throughput history shown */
 var HIST_MAX = 90;
 var HIST_FAST = 160;                  /* five minutes at FAST_S, and some */
@@ -2410,7 +2408,7 @@ return view.extend(Object.assign({
 		document.addEventListener('poll-stop', function() { window.setTimeout(function() { self.paintLive(); }, 0); });
 		document.addEventListener('poll-start', function() { self.st.stat = null; self.paintLive(); });
 		document.addEventListener('keydown', L.bind(this.handleKey, this));
-		window.setInterval(function() { self.paintLive(); }, 1000);
+		window.setInterval(function() { if (!document.hidden) self.paintLive(); }, 1000);
 		if (window.ResizeObserver) {
 			var ro = new ResizeObserver(function() { self.scheduleLayout(); });
 			ro.observe(this.el.grid);
@@ -2513,13 +2511,20 @@ return view.extend(Object.assign({
 	paintHead: function() {
 		/* this device's own: a paired access point's stations are on its branch */
 		var s = this.st.summary, clients = this.m.clients.filter(function(c) { return !c.ap && !c.peer; }).length;
-		this.el.orb.className = 'vt-orb vt-orb-' + s.level;
+		var orbClass = 'vt-orb vt-orb-' + s.level;
+		if (this.orbClass !== orbClass) { this.orbClass = orbClass; this.el.orb.className = orbClass; }
 		/* the Vantage theme's refresh dot pulses fast in the same colour
 		   while something needs attention (vantage.css), and its tab
-		   title says how many things do (menu-vantage.js alertMark) */
+		   title says how many things do (menu-vantage.js alertMark). Write
+		   them only when they change: an attribute write on <html> makes
+		   the browser match style rules again and wakes the title observer */
 		var needs = s.level === 'warn' || s.level === 'err';
-		document.documentElement.setAttribute('data-vt-alert', needs ? s.level : '');
-		document.documentElement.setAttribute('data-vt-alert-count', needs && s.count > 0 ? String(s.count) : '');
+		var alert = needs ? s.level : '', alertCount = needs && s.count > 0 ? String(s.count) : '';
+		if (this.alertShown !== alert + '\u0000' + alertCount) {
+			this.alertShown = alert + '\u0000' + alertCount;
+			document.documentElement.setAttribute('data-vt-alert', alert);
+			document.documentElement.setAttribute('data-vt-alert-count', alertCount);
+		}
 		var headline = s.headline;
 		if (!needs && this.m.clientsPartial) headline = _('Client list incomplete');
 		else if (!needs && this.m.accessPoints && this.m.accessPoints.length) headline = _('This device looks healthy');
@@ -2554,16 +2559,28 @@ return view.extend(Object.assign({
 		/* with the age of what is shown: the last poll the device answered */
 		else if (st.lastErr) { state = 'err'; label = _('Reconnecting…', 'vantage') + (st.lastOk ? ' · ' + fmt.ago(Date.now() - st.lastOk) : ''); }
 		else { state = 'ok'; label = _('Live') + ' · ' + fmt.ago(Date.now() - st.lastOk); }
-		this.el.live.className = 'vt-livepill vt-live-' + state;
+		var cls = 'vt-livepill vt-live-' + state;
+		if (this.liveClass !== cls) { this.liveClass = cls; this.el.live.className = cls; }
 		/* the Vantage theme's refresh dot pulses fast and amber while this
-		   reconnects (vantage.css) */
-		document.documentElement.setAttribute('data-vt-live', state);
+		   reconnects (vantage.css); write the attribute only when the
+		   state moves, as every write on <html> matches style again */
+		if (this.liveShown !== state) {
+			this.liveShown = state;
+			document.documentElement.setAttribute('data-vt-live', state);
+		}
 		/* the Vantage theme's poll indicator already says the page is
 		   live, or that its refresh is paused: then this pill shows only
 		   when neither */
-		this.el.live.hidden = (state === 'ok' || stopped) && vantageTheme();
-		this.el.live.setAttribute('title', label);
-		txt(this.el.liveText, label);
+		var hidden = (state === 'ok' || stopped) && vantageTheme();
+		if (this.liveHidden !== hidden) { this.liveHidden = hidden; this.el.live.hidden = hidden; }
+		/* hidden while the theme's own indicator says Live: its label ages
+		   every second and nobody sees it, so leave its node alone until
+		   the pill has something to show again */
+		if (!(hidden && state === 'ok') && this.liveLabel !== label) {
+			this.liveLabel = label;
+			this.el.live.setAttribute('title', label);
+			txt(this.el.liveText, label);
+		}
 		this.setMotion(state !== 'paused' && (this.focused !== false || movesUnfocused()) && !lowPower());
 	},
 
@@ -2620,7 +2637,7 @@ return view.extend(Object.assign({
 	},
 
 	/* dt ms on: the dots at their wires' speeds (STEP_DOTS), the
-	   backdrop's frame; then the theme's clock (vantage:tick) */
+	   backdrop's frame */
 	stepMotion: function(dt, t) {
 		var map = this.wireMap || {};
 		if (STEP_DOTS) Object.keys(map).forEach(function(k) {
@@ -2628,9 +2645,6 @@ return view.extend(Object.assign({
 			g.steps.forEach(function(x) { stepAnim(x, dt * rate); });
 		});
 		if (this.backdrop) this.backdrop.frame(t);
-		var ev = null;
-		try { ev = new CustomEvent(MOTION_EVENT, { detail: { dt: dt, t: t } }); } catch (e) { ev = null; }
-		if (ev && typeof window.dispatchEvent === 'function') window.dispatchEvent(ev);
 	},
 
 	/* ----------------------------------------------------------- health */
@@ -2858,76 +2872,117 @@ return view.extend(Object.assign({
 		var el = this.el, d = this.m.device, cpu = this.cpuShown();
 		txt(el.sysUptime, d.uptime != null ? _('Up %s').format(fmt.duration(d.uptime)) : '');
 		var hint = this.crashHint();
-		el.sysCrash.hidden = !hint;
+		if (el.sysCrash.hidden !== !hint) el.sysCrash.hidden = !hint;
 		txt(el.sysCrash, hint ? hint.text : '');
 		setTitle(el.sysCrash, hint ? hint.title : '');
 		txt(el.cpuVal, cpu ? Math.round(cpu.pct) + '%' : fmt.DASH);
-		el.cpuVal.className = 'vt-big vt-tn' + (cpu && cpu.pct >= 90 ? ' vt-t-err' : cpu && cpu.pct >= 70 ? ' vt-t-warn' : '');
+		var cpuClass = 'vt-big vt-tn' + (cpu && cpu.pct >= 90 ? ' vt-t-err' : cpu && cpu.pct >= 70 ? ' vt-t-warn' : '');
+		if (this.cpuClass !== cpuClass) { this.cpuClass = cpuClass; el.cpuVal.className = cpuClass; }
 		txt(el.cpuLoad, _('Load avg %s').format(d.load.map(fmt.load).join(' · ')));
 		/* the hottest sensor; each one in the tooltip */
 		var temps = this.st.temps || [];
-		el.cpuTemp.hidden = !temps.length;
+		if (el.cpuTemp.hidden !== !temps.length) el.cpuTemp.hidden = !temps.length;
 		txt(el.cpuTemp, temps.length ? _('Temperature %s').format(fmt.celsius(temps[0].celsius)) : '');
 		setTitle(el.cpuTemp, temps.map(function(t) { return t.name + ' ' + fmt.celsius(t.celsius); }).join('\n'));
 		patch(el.cpuSpark, [ sparkline(this.st.hist.cpu, [ 1 ], 100, 'vt-spark-cpu', { scale: function() { return '100%'; } }) ]);
-		patch(el.cpuCores, (cpu ? cpu.cores : []).map(function(p, i) {
-			var fill = E('span', { 'class': 'vt-core-fill' });
-			fill.style.height = Math.max(4, Math.min(100, p || 0)).toFixed(1) + '%';
-			return E('span', { 'class': 'vt-core', 'title': _('Core %d: %s').format(i, fmt.pct(p)) }, [ fill ]);
-		}));
+		/* per-core bars: update in place, not a fresh subtree every sample */
+		var cores = cpu ? cpu.cores : [];
+		if (!el.coreEls || el.coreEls.length !== cores.length) {
+			el.cpuCores.textContent = '';
+			el.coreEls = cores.map(function(p, i) {
+				var fill = E('span', { 'class': 'vt-core-fill' });
+				var box = E('span', { 'class': 'vt-core', 'title': _('Core %d: %s').format(i, fmt.pct(p)) }, [ fill ]);
+				el.cpuCores.appendChild(box);
+				return { box: box, fill: fill, h: null };
+			});
+		}
+		cores.forEach(function(p, i) {
+			var c = el.coreEls[i], h = Math.max(4, Math.min(100, p || 0)).toFixed(1) + '%';
+			if (c.h !== h) { c.h = h; c.fill.style.height = h; }
+			var title = _('Core %d: %s').format(i, fmt.pct(p));
+			if (c.box.getAttribute('title') !== title) c.box.setAttribute('title', title);
+		});
 
 		/* memory: one bar, three named segments */
 		var mem = d.memory;
-		el.memBar.hidden = !mem;
+		if (el.memBar.hidden !== !mem) el.memBar.hidden = !mem;
 		if (mem) {
-			patch(el.memHead, [
-				E('span', { 'class': 'vt-mem-avail vt-tn' }, [ _('%s available', 'vantage').format(fmt.pct(mem.availPct)) ]),
-				E('span', { 'class': 'vt-mem-of vt-tn' }, [ _('%s of %s').format(fmt.bytes(mem.available), fmt.bytes(mem.total)) ])
-			]);
+			var memSig = [ mem.availPct, mem.available, mem.total ].join('|');
+			if (el.memHeadSig !== memSig) {
+				el.memHeadSig = memSig;
+				patch(el.memHead, [
+					E('span', { 'class': 'vt-mem-avail vt-tn' }, [ _('%s available', 'vantage').format(fmt.pct(mem.availPct)) ]),
+					E('span', { 'class': 'vt-mem-of vt-tn' }, [ _('%s of %s').format(fmt.bytes(mem.available), fmt.bytes(mem.total)) ])
+				]);
+			}
 			if (!el.memSegs) {
 				el.memSegs = mem.segments.map(function(s) { var x = E('span', { 'class': 'vt-seg-part vt-seg-' + s.key }); el.memBar.appendChild(x); return x; });
 			}
 			/* animate a visible change only (app.css): a width transition
 			   lays out every frame for most of a second */
 			var was = el.memPct || [];
-			el.memBar.classList.toggle('vt-seg-move', mem.segments.some(function(s, i) { return was[i] != null && Math.abs(s.pct - was[i]) >= 2; }));
+			var move = mem.segments.some(function(s, i) { return was[i] != null && Math.abs(s.pct - was[i]) >= 2; });
+			if (el.memMove !== move) { el.memMove = move; el.memBar.classList.toggle('vt-seg-move', move); }
 			el.memPct = mem.segments.map(function(s) { return s.pct; });
 			mem.segments.forEach(function(s, i) { setW(el.memSegs[i], s.pct); setTitle(el.memSegs[i], s.label + ': ' + fmt.bytes(s.bytes)); });
-			el.memBar.setAttribute('aria-label', mem.segments.map(function(s) { return s.label + ' ' + fmt.bytes(s.bytes); }).join(', '));
-			patch(el.memLegend, mem.segments.map(function(s) {
-				return E('span', { 'class': 'vt-legend-item' }, [ E('span', { 'class': 'vt-key vt-seg-' + s.key }), E('span', {}, [ s.label ]), E('b', { 'class': 'vt-tn' }, [ fmt.bytes(s.bytes) ]) ]);
-			}));
+			var memAria = mem.segments.map(function(s) { return s.label + ' ' + fmt.bytes(s.bytes); }).join(', ');
+			if (el.memAria !== memAria) { el.memAria = memAria; el.memBar.setAttribute('aria-label', memAria); }
+			var legSig = mem.segments.map(function(s) { return s.key + '\u0000' + s.label + '\u0000' + s.bytes; }).join('|');
+			if (el.memLegSig !== legSig) {
+				el.memLegSig = legSig;
+				patch(el.memLegend, mem.segments.map(function(s) {
+					return E('span', { 'class': 'vt-legend-item' }, [ E('span', { 'class': 'vt-key vt-seg-' + s.key }), E('span', {}, [ s.label ]), E('b', { 'class': 'vt-tn' }, [ fmt.bytes(s.bytes) ]) ]);
+				}));
+			}
 		}
 		else {
 			/* nothing left of the last reading, so the next one starts afresh */
-			patch(el.memHead, [ E('span', { 'class': 'vt-muted' }, [ _('Not reported') ]) ]);
+			if (el.memHeadSig !== null) {
+				el.memHeadSig = null;
+				patch(el.memHead, [ E('span', { 'class': 'vt-muted' }, [ _('Not reported') ]) ]);
+			}
 			dom.content(el.memBar, []);
 			el.memBar.removeAttribute('aria-label');
 			el.memSegs = null;
 			el.memPct = null;
+			el.memAria = null;
+			el.memMove = null;
+			el.memLegSig = null;
 			patch(el.memLegend, []);
 		}
-		if (d.swap) {
-			var sb = E('span', { 'class': 'vt-thin-fill' });
-			setW(sb, d.swap.usedPct);
-			patch(el.swap, [ E('span', { 'class': 'vt-swap-label' }, [ _('Swap', 'vantage') ]), E('span', { 'class': 'vt-thin' }, [ sb ]),
-				E('span', { 'class': 'vt-tn vt-hint' }, [ _('%s of %s').format(fmt.bytes(d.swap.used), fmt.bytes(d.swap.total)) ]) ]);
+		var swapSig = d.swap ? d.swap.usedPct + '|' + d.swap.used + '|' + d.swap.total : '';
+		if (el.swapSig !== swapSig) {
+			el.swapSig = swapSig;
+			if (d.swap) {
+				var sb = E('span', { 'class': 'vt-thin-fill' });
+				setW(sb, d.swap.usedPct);
+				patch(el.swap, [ E('span', { 'class': 'vt-swap-label' }, [ _('Swap', 'vantage') ]), E('span', { 'class': 'vt-thin' }, [ sb ]),
+					E('span', { 'class': 'vt-tn vt-hint' }, [ _('%s of %s').format(fmt.bytes(d.swap.used), fmt.bytes(d.swap.total)) ]) ]);
+			}
+			else patch(el.swap, []);
 		}
-		else patch(el.swap, []);
 
-		patch(el.storage, d.storage.map(function(s) {
-			var f = E('span', { 'class': 'vt-bar-fill' + (s.usedPct >= 95 ? ' vt-bg-err' : s.usedPct >= 85 ? ' vt-bg-warn' : '') });
-			setW(f, Math.max(s.usedPct, 0.8));
-			return E('div', { 'class': 'vt-mount' }, [
-				E('div', { 'class': 'vt-mount-top' }, [ E('span', {}, [ s.label ]), E('span', { 'class': 'vt-tn vt-hint' }, [ _('%s used of %s').format(fmt.bytes(s.used), fmt.bytes(s.total)) ]) ]),
-				E('div', { 'class': 'vt-bar' }, [ f ])
+		var storeSig = d.storage.map(function(s) { return [ s.label, s.usedPct, s.used, s.total ].join('\u0000'); }).join('|');
+		if (el.storeSig !== storeSig) {
+			el.storeSig = storeSig;
+			patch(el.storage, d.storage.map(function(s) {
+				var f = E('span', { 'class': 'vt-bar-fill' + (s.usedPct >= 95 ? ' vt-bg-err' : s.usedPct >= 85 ? ' vt-bg-warn' : '') });
+				setW(f, Math.max(s.usedPct, 0.8));
+				return E('div', { 'class': 'vt-mount' }, [
+					E('div', { 'class': 'vt-mount-top' }, [ E('span', {}, [ s.label ]), E('span', { 'class': 'vt-tn vt-hint' }, [ _('%s used of %s').format(fmt.bytes(s.used), fmt.bytes(s.total)) ]) ]),
+					E('div', { 'class': 'vt-bar' }, [ f ])
+				]);
+			}));
+		}
+		var fwSig = [ d.firmware || '', d.kernel || '', VERSION ].join('|');
+		if (el.fwSig !== fwSig) {
+			el.fwSig = fwSig;
+			patch(el.fw, [
+				E('span', {}, [ d.firmware || '' ]),
+				d.kernel ? E('span', { 'class': 'vt-hint' }, [ _('Kernel %s').format(d.kernel) ]) : '',
+				E('span', { 'class': 'vt-hint' }, [ 'Vantage ' + VERSION ])
 			]);
-		}));
-		patch(el.fw, [
-			E('span', {}, [ d.firmware || '' ]),
-			d.kernel ? E('span', { 'class': 'vt-hint' }, [ _('Kernel %s').format(d.kernel) ]) : '',
-			E('span', { 'class': 'vt-hint' }, [ 'Vantage ' + VERSION ])
-		]);
+		}
 	},
 
 	/* ----------------------------------------------------------- radios */

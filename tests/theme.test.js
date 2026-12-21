@@ -1802,19 +1802,14 @@ test('Appearance: Client rates: every 5 s unless picked, what is faster said, sa
 	assert.equal(q.shell.ratesPref(), '5');
 });
 
-/* the theme's clock: a pulse CSS cancelled since the last step (the dot's
-   state changed, the window lost the focus) is dropped, not stepped */
-test('theme motion clock: a cancelled pulse is dropped, not stepped', () => {
+/* the refresh dot's pulse is a native CSS animation (vantage.css), run on
+   the compositor: no script clock writes currentTime every step, which is
+   what made every page that polls match styles twenty times a second */
+test('theme motion clock: the refresh dot pulses stay native animations', () => {
 	const src = fs.readFileSync(FILE, 'utf8');
-	const m = /\n\tstepPulses\(dt\) \{\n([\s\S]*?)\n\t\},\n/.exec(src);
-	assert.ok(m, 'stepPulses found');
-	const stepPulses = new Function('dt', m[1]);
-	const live = { playState: 'paused', currentTime: 0 }, gone = { playState: 'idle', currentTime: null };
-	const self = { clock: { anims: [ { a: live, dur: 1000, at: 0 }, { a: gone, dur: 1000, at: 0 } ] } };
-	stepPulses.call(self, 50);
-	assert.equal(live.currentTime, 50);
-	assert.equal(gone.currentTime, null, 'not written: it stays cancelled');
-	assert.deepEqual(self.clock.anims.map(x => x.a), [ live ]);
+	assert.doesNotMatch(src, /setupMotionClock|stepPulses|kickMotion|tickMotion/);
+	assert.doesNotMatch(src, /getAnimations\s*\(/, 'no Web Animations hand-stepping');
+	assert.doesNotMatch(src, /currentTime\s*=/, 'no per-step style invalidation');
 });
 
 /* #111: vantage.css keeps cells of numbers and addresses on one line by

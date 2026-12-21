@@ -533,8 +533,13 @@ async function runSuite(driver, baseUrl) {
 				const stored = v.lay.list.find(e => e.id === 'clients').hide;
 				v.setEditing(true);
 				const restored = !v.el.clients.offsetWidth;
+				/* the chart rows are patched in place now: count the repaint
+				   a revealed tile asks for instead of a replaced first child */
+				let chartPaints = 0;
+				const paintChart = v.paintChart;
+				v.paintChart = function(...args) { chartPaints++; return paintChart.apply(this, args); };
 				v.setLayout(v.lay.list.map(e => ({ ...e, hide: false })));
-				return { before, hidden, skipped, exact, shown, stored, restored, redrawn: updates > 0 && v.el.chartRows.firstChild !== plot };
+				return { before, hidden, skipped, exact, shown, stored, restored, redrawn: updates > 0 && chartPaints > 0 && !!v.el.chartRows.firstChild };
 			});
 			assert.ok(result.before > 2);
 			assert.deepEqual({ ...result, before: 0 }, { before: 0, hidden: true, skipped: true, exact: 2, shown: true, stored: true, restored: true, redrawn: true });
